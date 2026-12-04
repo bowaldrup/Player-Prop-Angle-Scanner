@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA Alt Line Scanner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: sharp, numbers-first betting sheet
+   IDEA: a prop hit sheet plus a matchup scouting card
+   PICTURE: ranked table with last-10 hit strips; per-game favored/fade cards
+   COLOUR/TYPE: sky band, ink, orange for edges, rose for tough spots; Outfit + Inter
+   LAYOUT: control band, results sheet, matchup cards */
+:root{color-scheme:light dark;--bg:light-dark(#f4f7fb,#0b1726);--card:light-dark(#fff,#12233a);--ink:light-dark(#10223a,#e8eef6);--mute:light-dark(#5a6b82,#93a4bb);--line:light-dark(#dbe3ee,#22364f);--sky:#4fb3e8;--hit:#ff7a1a;--bad:light-dark(#c2334d,#ff8197);--miss:light-dark(#d5dde8,#2a3f5a);--band:light-dark(#4fb3e8,#123a5c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;margin:0;line-height:1.05;text-wrap:balance}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600}
+button.go{background:var(--hit);border-color:var(--hit);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.band{padding:clamp(20px,3.5vw,48px) max(4vw,16px)}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:#fff}
+.top h1{font-size:clamp(30px,5vw,48px)}
+.top p{margin:8px 0 0;max-width:62ch;opacity:.92}
+.ctl{display:grid;gap:18px;margin-top:22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.box{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:14px;padding:16px}
+.box h2{font-size:17px;margin-bottom:10px}
+.lines{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.lines label,.row label{display:flex;flex-direction:column;font-size:13px;gap:3px}
+.lines input,.row input,.row select{width:100%;min-height:44px;border-radius:9px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.18);color:#fff;padding:0 10px}
+.row select option{color:#10223a}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;align-items:center}
+.acts button:not(.go){background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.prog{height:8px;border-radius:9px;background:rgba(255,255,255,.2);overflow:hidden;margin-top:14px}
+.prog i{display:block;height:100%;width:0;background:var(--hit);transition:width .25s}
+#status{font-size:13px;margin-top:6px;min-height:20px;overflow-wrap:anywhere}
+</style>
+<header class="band top">
+  <h1>NBA alt line scanner</h1>
+  <p>One tap. It checks every player on tonight's slate against the books' standard alt-line ladders and finds the highest rung each one has cleared in every game this season and in every past meeting with tonight's opponent. Then it grades the matchup.</p>
+  <div class="ctl">
+    <div class="box">
+      <h2>Slate</h2>
+      <div class="row">
+        <label>Slate date<input id="date" type="date"></label>
+        <label>Must hit 100%<select id="mode"><option value="both">Season and head to head</option><option value="season">Season only</option></select></label>
+        <label>Matchup<select id="dvpf"><option value="any">Any defense</option><option value="soft">Soft spot only (top 10)</option></select></label>
+        <label>Rungs shown<select id="top"><option value="top">Highest rung per market</option><option value="all">Every rung that qualifies</option></select></label>
+      </div>
+    </div>
+    <div class="box">
+      <h2>Sample size</h2>
+      <div class="row">
+        <label>Min games this season<input id="mingp" inputmode="numeric" value="5"></label>
+        <label>Min avg minutes<input id="minmin" inputmode="numeric" value="15"></label>
+        <label>Min H2H meetings<input id="minh2h" inputmode="numeric" value="3"></label>
+        <label>H2H: last N meetings<input id="h2hn" inputmode="numeric" value="5"></label>
+      </div>
+    </div>
+  </div>
+  <div class="acts">
+    <button class="go" id="run">Scan slate</button>
+    <button id="clear">Clear saved data</button>
+  </div>
+  <div class="prog"><i id="bar"></i></div>
+  <div id="status">Ladders: PTS 10–50 by 5 · REB 4–16 by 2 · AST 2–14 by 2 · 3PM 1–6 · PRA 15–50 by 5 · PR/PA 15–45 by 5 · RA 10–25 by 5 · STL, BLK, STL+BLK 1–4. The first scan pulls all 30 teams and takes about a minute.</div>
+</header>
+
+<style>
+.sheet{max-width:1240px;margin:0 auto}
+.sum{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:baseline;margin-bottom:14px}
+.sum h2{font-size:clamp(22px,3vw,30px)}
+.sum span{color:var(--mute);font-size:14px}
+#jump{color:var(--hit);font-weight:600;font-size:15px;padding:10px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.chips button{min-height:36px;padding:0 12px;font-size:14px;font-weight:500}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:14px;overflow:hidden;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:12.5px;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pl b{display:block;font-weight:600}.pl small,td small{color:var(--mute)}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 6px;border-radius:5px;background:#e5484d;color:#fff;margin-left:6px}
+.tag.q{background:#f5a524;color:#10223a}
+.prop{font-family:Outfit,sans-serif;font-weight:700;font-size:16px;white-space:nowrap}
+.pct{font-family:Outfit,sans-serif;font-weight:700;font-size:16px}
+.pct.full,.good{color:var(--hit)}.bad{color:var(--bad)}
+.strip{display:flex;gap:3px;align-items:flex-end;height:30px}
+.strip i{width:9px;border-radius:2px;background:var(--miss)}
+.strip i.h{background:var(--hit)}
+.h2h small,.dv small{display:block;white-space:nowrap}
+.dv b{font-family:Outfit,sans-serif;font-size:15px;white-space:nowrap}
+.empty{padding:40px 16px;text-align:center;color:var(--mute);background:var(--card);border-radius:14px}
+.note{color:var(--mute);font-size:13px;margin-top:14px}
+details{margin-top:18px;background:var(--card);border-radius:12px;padding:12px 16px}
+details input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:var(--bg);margin-top:8px}
+@media(max-width:760px){table{font-size:13px}thead{display:none}tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px}td{border:0;padding:0}td.n{text-align:left}.c-strip,.c-h2h,.c-opp,.c-dv{grid-column:1/-1}tr{border-bottom:1px solid var(--line)}.dv small{display:inline;margin-left:6px}}
+</style>
+<main class="band sheet">
+  <div class="sum"><h2 id="headline">Tap Scan slate to start</h2><span id="sub"></span><a id="jump" href="#matchWrap" hidden>Jump to style vs defense</a></div>
+  <div class="chips" id="chips"></div>
+  <div id="out"><div class="empty">Nothing scanned yet. The first scan takes about a minute; after that it's saved in this browser for 6 hours.</div></div>
+  <p class="note">Data: ESPN public game logs (regular season and NBA Cup; preseason excluded). Rungs are the standard “X or more” alt ladders books post; a book may not offer every rung for every player, and odds aren't shown. Last 10: newest on the right, orange = cleared the rung. Matchup: what tonight's opponent allows per 36 minutes in that stat to the player's position, vs league average; 1st = gives up the most.</p>
+</main>
+
+
+<style>
+.mw{max-width:1240px;margin:0 auto;padding-top:0}
+.mw>h2{font-size:clamp(22px,3vw,30px)}
+.mw>p{color:var(--mute);margin:6px 0 16px;max-width:70ch}
+.games{display:grid;gap:18px}
+.game{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.game>header{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding:14px 16px;border-bottom:1px solid var(--line)}
+.game>header h3{font-size:20px}.game>header span{color:var(--mute);font-size:13px}
+.sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))}
+.side{padding:14px 16px;border-top:1px solid var(--line)}
+.side h4{margin:0 0 8px;font:600 14px Outfit,sans-serif}
+.side h4.bad{margin-top:14px}
+.mi{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:4px 10px;padding:7px 0;border-top:1px dashed var(--line);font-size:13.5px}
+.mi b{font-weight:600}
+.cl{display:flex;flex-wrap:wrap;gap:6px}
+.ch{border:1px solid var(--line);border-radius:7px;padding:2px 8px;font-size:12.5px}
+.ch.good{border-color:var(--hit)}.ch.bad{border-color:var(--bad)}
+.ch em{font-style:normal;font-weight:600}
+.none{color:var(--mute);font-size:13px;padding:6px 0}
+@media(max-width:480px){.mi{grid-template-columns:1fr}}
+</style>
+<section class="band mw" id="matchWrap" hidden>
+  <h2>Style vs defense</h2>
+  <p>Each player's strengths (top 25% of his position this season) checked against what tonight's opponent gives up to that position. Favored = opponent is in the 8 most generous; fade = in the 8 stingiest.</p>
+  <div class="games" id="games"></div>
+  <p class="note">ESPN game logs don't include shot zones or play types (pick-and-roll, post-ups, pull-up 3s), so styles here are built from box-score stats: 3PA rate, free-throw rate, and points, assists and rebounds per 36.</p>
+</section>
+
+<section class="band sheet" style="padding-top:0">
+  <details>
+    <summary>Advanced: CORS proxy</summary>
+    <p class="note">Leave this empty. Only needed if you open the page from a downloaded file and ESPN refuses it. If the proxy fails, the page tries ESPN directly.</p>
+    <input id="proxy" placeholder="Proxy prefix (optional)">
+  </details>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rng=(a,b,s)=>{const o=[];for(let x=a;x<=b;x+=s)o.push(x);return o};
+const MK=[
+  ['pts','PTS',g=>g.pts,rng(10,50,5)],['reb','REB',g=>g.reb,rng(4,16,2)],['ast','AST',g=>g.ast,rng(2,14,2)],['tpm','3PM',g=>g.tpm,rng(1,6,1)],
+  ['pra','PRA',g=>g.pts+g.reb+g.ast,rng(15,50,5)],['pr','PR',g=>g.pts+g.reb,rng(15,45,5)],['pa','PA',g=>g.pts+g.ast,rng(15,45,5)],['ra','RA',g=>g.reb+g.ast,rng(10,25,5)],
+  ['stl','STL',g=>g.stl,rng(1,4,1)],['blk','BLK',g=>g.blk,rng(1,4,1)],['sb','STL+BLK',g=>g.stl+g.blk,rng(1,4,1)]
+].map(([k,l,f,lad])=>({k,l,f,lad}));
+const TR=[
+  {k:'tpr',l:'3PT shooter',u:'3PA rate',f:a=>a.fga>0?a.tpa/a.fga:NaN,fmt:v=>Math.round(v*100)+'%'},
+  {k:'ftr',l:'Gets to the line',u:'FT rate',f:a=>a.fga>0?a.fta/a.fga:NaN,fmt:v=>Math.round(v*100)+'%'},
+  {k:'pts',l:'Scorer',u:'pts/36',f:a=>a.min>0?a.pts/a.min*36:NaN,fmt:v=>v.toFixed(1)},
+  {k:'ast',l:'Playmaker',u:'ast/36',f:a=>a.min>0?a.ast/a.min*36:NaN,fmt:v=>v.toFixed(1)},
+  {k:'reb',l:'Rebounder',u:'reb/36',f:a=>a.min>0?a.reb/a.min*36:NaN,fmt:v=>v.toFixed(1)}
+];
+const KEYS=['min','pts','reb','ast','tpm','stl','blk','fga','fgm','tpa','fta'];
+const SITE='https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
+const LOG='https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/';
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const today=new Date();const pad=n=>String(n).padStart(2,'0');
+$('date').value=`${today.getFullYear()}-${pad(today.getMonth()+1)}-${pad(today.getDate())}`;
+const curSeason=()=>{const d=new Date($('date').value+'T12:00');return d.getMonth()>=8?d.getFullYear()+1:d.getFullYear()};
+const ids=['mode','dvpf','top','mingp','minmin','minh2h','h2hn','proxy'];
+const saved=store.get('alf:inputs3')||{};
+ids.forEach(i=>{if(saved[i]!=null)$(i).value=saved[i];$(i).addEventListener('change',()=>{const o={};ids.forEach(j=>o[j]=$(j).value);store.set('alf:inputs3',o)})});
+
+async function getJSON(url){
+  const p=$('proxy').value.trim();
+  if(p){try{const r=await fetch(p+encodeURIComponent(url));if(r.ok)return await r.json()}catch(e){}}
+  const r=await fetch(url);if(!r.ok)throw new Error(r.status+' '+url);return r.json();
+}
+async function pool(items,n,fn){let i=0;const run=async()=>{while(i<items.length){const k=i++;try{await fn(items[k],k)}catch(e){console.warn(e)}}};await Promise.all(Array.from({length:Math.min(n,items.length)},run))}
+const setBar=(d,t,msg)=>{$('bar').style.width=(t?Math.round(d/t*100):0)+'%';if(msg)$('status').textContent=msg};
+const bucket=pos=>/C/.test(pos||'')?'C':/F/.test(pos||'')?'F':'G';
+const zero=()=>Object.fromEntries(KEYS.map(k=>[k,0]));
+const add=(a,g)=>{for(const k of KEYS)a[k]+=g[k]||0};
+const ord=n=>n+(['th','st','nd','rd'][(n%100>10&&n%100<14)?0:n%10<4?n%10:0]||'th');
+const sgn=e=>(e>=0?'+':'')+Math.round(e*100)+'%';
+
+function parseLog(j){
+  const nm=j.names||[];const ix=n=>nm.indexOf(n);const ev=j.events||{};const out=[];const seen=new Set();
+  for(const st of j.seasonTypes||[]){
+    if(/pre|all-star/i.test(st.displayName||''))continue;
+    for(const c of st.categories||[])for(const e of c.events||[]){
+      if(!e.eventId||!Array.isArray(e.stats)||seen.has(e.eventId))continue;seen.add(e.eventId);
+      const m=ev[e.eventId]||{};const s=e.stats;const num=k=>parseFloat(s[ix(k)])||0;
+      const pr=k=>{const v=String(s[ix(k)]??'0-0').split('-');return[parseFloat(v[0])||0,parseFloat(v[1])||0]};
+      const fg=pr('fieldGoalsMade-fieldGoalsAttempted'),tp=pr('threePointFieldGoalsMade-threePointFieldGoalsAttempted'),ft=pr('freeThrowsMade-freeThrowsAttempted');
+      const g={d:m.gameDate||'',o:m.opponent?.abbreviation||'',oid:String(m.opponent?.id||''),min:num('minutes'),pts:num('points'),reb:num('totalRebounds'),ast:num('assists'),tpm:tp[0],tpa:tp[1],fgm:fg[0],fga:fg[1],fta:ft[1],stl:num('steals'),blk:num('blocks')};
+      if(g.min>0)out.push(g);
+    }
+  }
+  return out.sort((a,b)=>a.d.localeCompare(b.d));
+}
+async function gameLog(id,season,cur){
+  const k=`alf2:gl:${id}:${season}`;const c=store.get(k);
+  if(c&&(!cur||Date.now()-c.t<6*3600e3))return c.g;
+  const j=await getJSON(`${LOG}${id}/gamelog?season=${season}`);const g=parseLog(j);store.set(k,{t:Date.now(),g});return g;
+}
+
+let teams=[],slate={},games=[],players=[],rows=[],filt='all',DEF={},LG={},RK={},PCT={};
+async function loadSlate(){
+  const d=$('date').value.replace(/-/g,'');const j=await getJSON(`${SITE}/scoreboard?dates=${d}`);slate={};games=[];
+  for(const e of j.events||[]){const cs=e.competitions?.[0]?.competitors||[];if(cs.length!==2)continue;
+    const [a,b]=cs;const t=e.competitions[0].status?.type?.shortDetail||'';
+    const home=a.homeAway==='home'?a:b,away=home===a?b:a;
+    games.push({h:String(home.team.id),a:String(away.team.id),ha:home.team.abbreviation,aa:away.team.abbreviation,t});
+    slate[a.team.id]={oid:String(b.team.id),o:b.team.abbreviation,ha:a.homeAway==='home'?'vs':'@',t};
+    slate[b.team.id]={oid:String(a.team.id),o:a.team.abbreviation,ha:b.homeAway==='home'?'vs':'@',t};}
+}
+async function loadTeams(){
+  const c=store.get('alf:teams');if(c&&Date.now()-c.t<7*864e5){teams=c.v;return}
+  const j=await getJSON(`${SITE}/teams`);teams=(j.sports?.[0]?.leagues?.[0]?.teams||[]).map(x=>({id:String(x.team.id),ab:x.team.abbreviation}));store.set('alf:teams',{t:Date.now(),v:teams});
+}
+async function roster(tid){
+  const k='alf:ro:'+tid;const c=store.get(k);if(c&&Date.now()-c.t<6*3600e3)return c.v;
+  const j=await getJSON(`${SITE}/teams/${tid}/roster`);let a=j.athletes||[];if(a[0]?.items)a=a.flatMap(x=>x.items);
+  const v=a.map(p=>({id:String(p.id),n:p.displayName,pos:p.position?.abbreviation||'',inj:p.injuries?.[0]?.status||''}));store.set(k,{t:Date.now(),v});return v;
+}
+
+// ---------- defense profiles ----------
+function buildDef(){
+  DEF={};RK={};PCT={};const ok=new Set(teams.map(t=>t.id));
+  LG={all:zero(),G:zero(),F:zero(),C:zero()};
+  for(const p of players){
+    const b=bucket(p.pos);p.b=b;p.agg=zero();
+    for(const g of p.g||[]){add(p.agg,g);if(!ok.has(g.oid))continue;
+      const d=DEF[g.oid]||(DEF[g.oid]={all:zero(),G:zero(),F:zero(),C:zero()});add(d.all,g);add(d[b],g);add(LG.all,g);add(LG[b],g);}
+  }
+  for(const tr of TR)for(const b of ['G','F','C'])
+    PCT[tr.k+b]=players.filter(p=>p.b===b&&qual(p,15)).map(p=>tr.f(p.agg)).filter(Number.isFinite).sort((x,y)=>x-y);
+}
+const qual=(p,mm)=>(p.g||[]).length>=Math.max(1,+$('mingp').value||5)&&p.agg&&p.agg.min/p.g.length>=mm;
+function pctOf(tr,p){const a=PCT[tr.k+p.b]||[];const v=tr.f(p.agg);if(!a.length||!Number.isFinite(v))return null;let i=0;while(i<a.length&&a[i]<=v)i++;return i/a.length}
+function rankOf(key,fn,t){
+  if(!RK[key]){const arr=Object.keys(DEF).map(id=>({id,v:fn(DEF[id])})).filter(x=>Number.isFinite(x.v)).sort((a,b)=>b.v-a.v);RK[key]={pos:Object.fromEntries(arr.map((x,i)=>[x.id,i+1])),n:arr.length}}
+  return {r:RK[key].pos[t],n:RK[key].n};
+}
+function dvp(t,b,mk){
+  const a=DEF[t]?.[b];if(!a||a.min<150||!LG[b]?.min)return null;
+  const per=x=>mk.f(x)/x.min*36;const v=per(a),lg=per(LG[b]);
+  const {r,n}=rankOf('d'+b+mk.k,d=>d[b].min>=150?per(d[b]):NaN,t);
+  return r?{v,e:lg?v/lg-1:0,r,n}:null;
+}
+function trAllowed(t,b,tr){
+  const a=DEF[t]?.[b];if(!a||a.min<150)return null;const v=tr.f(a),lg=tr.f(LG[b]);
+  const {r,n}=rankOf('t'+b+tr.k,d=>d[b].min>=150?tr.f(d[b]):NaN,t);
+  return r?{v,e:lg?v/lg-1:0,r,n}:null;
+}
+
+// ---------- scan ----------
+$('run').addEventListener('click',async()=>{
+  $('run').disabled=true;
+  try{
+    setBar(0,1,'Loading teams and slate…');await loadTeams();await loadSlate();
+    if(!teams.length)throw new Error('no teams');
+    if(!games.length){setBar(0,1,'No games on that date. Pick another date.');return}
+    players=[];let d=0;
+    await pool(teams,6,async t=>{const r=await roster(t.id);r.forEach(p=>players.push({...p,tid:t.id,tab:t.ab}));setBar(++d,teams.length,`Rosters ${d}/${teams.length}`)});
+    d=0;const S=curSeason();
+    await pool(players,8,async p=>{p.g=await gameLog(p.id,S,true);setBar(++d,players.length,`Game logs ${d}/${players.length}`)});
+    buildDef();
+    // head to head for qualified slate players
+    const mm=+$('minmin').value||0,N=Math.max(1,+$('h2hn').value||5);
+    const ps=players.filter(p=>slate[p.tid]&&qual(p,mm)&&!/out/i.test(p.inj));d=0;
+    await pool(ps,8,async p=>{
+      const oid=slate[p.tid].oid;let m=(p.g||[]).filter(g=>g.oid===oid).reverse();
+      for(let s=S-1;s>=S-5&&m.length<N;s--){try{const g=await gameLog(p.id,s,false);m=m.concat(g.filter(x=>x.oid===oid).reverse())}catch(e){break}}
+      p.meet=m.slice(0,N);setBar(++d,ps.length,`Head to head ${d}/${ps.length}`);
+    });
+    setBar(1,1,`Scanned ${ps.length} players in ${games.length} games (${players.length} league-wide for defense grades).`);
+    build();renderMatch();
+  }catch(e){setBar(0,1,'Could not reach ESPN ('+e.message+'). Check your connection and try again.')}
+  finally{$('run').disabled=false}
+});
+
+function build(){
+  const mm=+$('minmin').value||0,soft=$('dvpf').value==='soft',both=$('mode').value==='both',topOnly=$('top').value==='top',mh=Math.max(1,+$('minh2h').value||3);rows=[];
+  for(const p of players){
+    if(!slate[p.tid]||!qual(p,mm)||/out/i.test(p.inj))continue;
+    const opp=slate[p.tid],meet=p.meet||[];
+    if(both&&meet.length<mh)continue;
+    for(const M of MK){
+      const vals=p.g.map(M.f),hv=meet.map(M.f);const sLow=Math.min(...vals),hLow=hv.length?Math.min(...hv):null;
+      const okR=M.lad.filter(L=>sLow>=L&&(!both||hLow>=L));if(!okR.length)continue;
+      const dv=dvp(opp.oid,p.b,M);if(soft&&!(dv&&dv.r<=10))continue;
+      for(const L of (topOnly?[okR[okR.length-1]]:okR)){
+        const nx=M.lad.find(x=>x>L);const nxHits=nx!=null?vals.filter(v=>v>=nx).length:null;
+        rows.push({p,M,L,vals,hv,sLow,hLow,gp:vals.length,avg:vals.reduce((a,b)=>a+b,0)/vals.length,opp,dv,nx,nxHits,cush:(sLow-L)/L});
+      }
+    }
+  }
+  rows.sort((a,b)=>(a.dv?.r??99)-(b.dv?.r??99)||b.cush-a.cush||b.gp-a.gp);
+  const ks=MK.map(m=>m.k).filter(k=>rows.some(r=>r.M.k===k));if(filt!=='all'&&!ks.includes(filt))filt='all';
+  $('chips').innerHTML=rows.length?['all',...ks].map(k=>`<button data-k="${k}" aria-pressed="${k===filt}">${k==='all'?'All markets':esc(MK.find(m=>m.k===k).l)} (${k==='all'?rows.length:rows.filter(r=>r.M.k===k).length})</button>`).join(''):'';
+  render();
+}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filt=b.dataset.k;build()});
+['mode','dvpf','top','minh2h'].forEach(i=>$(i).addEventListener('change',()=>{if(players.length)build()}));
+['mingp','minmin'].forEach(i=>$(i).addEventListener('change',()=>{if(players.length){buildDef();build();renderMatch()}}));
+
+function render(){
+  const list=filt==='all'?rows:rows.filter(r=>r.M.k===filt);const both=$('mode').value==='both';
+  $('headline').textContent=rows.length?`${rows.length} alt lines hit 100% ${both?'this season and head to head':'this season'}`:(players.length?'No alt lines hit 100% at these settings':'Tap Scan slate to start');
+  $('sub').textContent=players.length?'Sorted by softest matchup, then biggest cushion over the rung':'';
+  if(!list.length){if(players.length)$('out').innerHTML='<div class="empty">Nothing qualified. Try Season only, lower Min H2H meetings, or set Matchup to Any defense.</div>';return}
+  $('out').innerHTML=`<div class="scroll"><table><thead><tr><th>Player</th><th>Alt line</th><th class="n">Season</th><th>Last 10</th><th>Head to head</th><th>Tonight</th><th>Matchup</th><th class="n">Next rung</th></tr></thead><tbody>${list.slice(0,400).map(r=>{
+    const l10=r.vals.slice(-10),mx=Math.max(...l10,r.L)||1;
+    const inj=r.p.inj?`<span class="tag q">${esc(r.p.inj)}</span>`:'';
+    const hh=r.hv.filter(v=>v>=r.L).length;
+    const hc=!r.hv.length?'<small>No meetings found</small>':`<span class="pct ${hh===r.hv.length?'full':''}">${hh}/${r.hv.length}</span><small>${r.hv.map(v=>esc(v)).join(', ')}</small>`;
+    const dv=r.dv;const dc=!dv?'<small>—</small>':`<b class="${dv.r<=10?'good':dv.r>dv.n-10?'bad':''}">${sgn(dv.e)} · ${ord(dv.r)}</b><small>${esc(r.opp.o)} to ${r.p.b}s, ${esc(r.M.l)}/36</small>`;
+    const nx=r.nx==null?'<small>Top rung</small>':`${r.nx}+ ${r.nxHits}/${r.gp}<br><small>${Math.round(r.nxHits/r.gp*100)}%</small>`;
+    return `<tr><td class="pl"><b>${esc(r.p.n)}${inj}</b><small>${esc(r.p.tab)} · ${esc(r.p.pos)}</small></td>
+    <td class="prop">${r.L}+ ${esc(r.M.l)}</td>
+    <td class="n"><span class="pct full">${r.gp}/${r.gp}</span><br><small>avg ${r.avg.toFixed(1)} · low ${esc(r.sLow)}</small></td>
+    <td class="c-strip"><div class="strip" title="${esc(l10.join(', '))}">${l10.map(v=>`<i class="${v>=r.L?'h':''}" style="height:${Math.max(12,v/mx*100)}%"></i>`).join('')}</div></td>
+    <td class="c-h2h h2h">${hc}</td>
+    <td class="c-opp">${esc(r.opp.ha)} ${esc(r.opp.o)} <small>${esc(r.opp.t)}</small></td>
+    <td class="c-dv dv">${dc}</td>
+    <td class="n">${nx}</td></tr>`}).join('')}</tbody></table></div>${list.length>400?'<p class="note">Showing the top 400. Use the market chips to narrow it.</p>':''}`;
+}
+
+// ---------- style vs defense cards ----------
+function sideHTML(tid,oid,tab,oab){
+  const mm=+$('minmin').value||0;const fav=[],fade=[];
+  for(const p of players){
+    if(p.tid!==tid||!qual(p,mm)||/out/i.test(p.inj))continue;
+    const good=[],bad=[];
+    for(const tr of TR){const pc=pctOf(tr,p);if(pc==null||pc<.75)continue;const al=trAllowed(oid,p.b,tr);if(!al)continue;
+      const it={tr,pc,v:tr.f(p.agg),al};if(al.r<=8)good.push(it);else if(al.r>al.n-8)bad.push(it);}
+    if(good.length)fav.push({p,list:good,s:good.reduce((s,x)=>s+x.pc+(9-x.al.r)/10,0)});
+    if(bad.length)fade.push({p,list:bad,s:bad.reduce((s,x)=>s+x.pc,0)});
+  }
+  const item=(x,cls)=>`<div class="mi"><b>${esc(x.p.n)}${x.p.inj?` <span class="tag q">${esc(x.p.inj)}</span>`:''}<br><small>${esc(x.p.pos)}</small></b><div class="cl">${x.list.map(it=>`<span class="ch ${cls}"><em>${esc(it.tr.l)}</em> ${it.tr.fmt(it.v)} ${esc(it.tr.u)} (${ord(Math.round(it.pc*100))} pct) · ${esc(oab)} ${cls==='good'?'allows':'holds'} ${sgn(it.al.e)} to ${x.p.b}s, ${ord(it.al.r)}</span>`).join('')}</div></div>`;
+  fav.sort((a,b)=>b.s-a.s);fade.sort((a,b)=>b.s-a.s);
+  return `<div class="side"><h4 class="good">Where ${esc(tab)} is favored</h4>${fav.length?fav.slice(0,6).map(x=>item(x,'good')).join(''):'<div class="none">No clear soft spots.</div>'}
+    <h4 class="bad">Where ${esc(oab)}'s defense is favored (fade)</h4>${fade.length?fade.slice(0,6).map(x=>item(x,'bad')).join(''):'<div class="none">No clear tough spots.</div>'}</div>`;
+}
+function renderMatch(){
+  if(!games.length){$('matchWrap').hidden=true;$('jump').hidden=true;return}
+  $('matchWrap').hidden=false;$('jump').hidden=false;
+  $('games').innerHTML=games.map(g=>`<article class="game"><header><h3>${esc(g.aa)} @ ${esc(g.ha)}</h3><span>${esc(g.t)}</span></header>
+    <div class="sides">${sideHTML(g.a,g.h,g.aa,g.ha)}${sideHTML(g.h,g.a,g.ha,g.aa)}</div></article>`).join('');
+}
+
+$('clear').addEventListener('click',()=>{try{Object.keys(localStorage).filter(k=>/^alf2?:/.test(k)&&!/^alf:inputs/.test(k)).forEach(k=>localStorage.removeItem(k))}catch(e){}setBar(0,1,'Saved data cleared. Next scan pulls everything fresh.')});
+}
+
+</script>
+</body>
+</html>
